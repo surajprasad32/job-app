@@ -96,7 +96,8 @@ const source = {
     const r = isLocal()
       ? await fetch(`data/resumes/${encodeURIComponent(name)}`)
       : await fetch(ghUrl(`resumes/${name}`), { headers: ghHeaders(true) });
-    return (await check(r, "resume")).blob();
+    // GitHub labels raw files with its own type; phones need application/pdf to open them.
+    return new Blob([await (await check(r, "resume")).blob()], { type: "application/pdf" });
   },
 };
 
