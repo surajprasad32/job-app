@@ -1,6 +1,6 @@
 /* Keeps the app itself available offline. Job data is never cached here:
    the app keeps its own last copy, and GitHub API calls always go to the network. */
-const CACHE = "jobs-app-v1";
+const CACHE = "jobs-app-v2";
 const SHELL = ["./", "index.html", "app.css", "app.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {

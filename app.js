@@ -285,6 +285,42 @@ function viewSettings() {
   ];
 }
 
+/* ---------- resume tailoring tips (made by the agent, checked in Python) ---------- */
+function copyButton(text) {
+  return h("button", { class: "toggle copy", onclick: async (e) => {
+    try { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; }
+    catch { toast("Could not copy: select the text and copy it by hand."); }
+  } }, "Copy");
+}
+function rewriteList(title, items) {
+  if (!items || !items.length) return null;
+  return [h("h4", null, title), items.map((x) => h("div", { class: "rewrite" },
+    h("p", { class: "now" }, h("b", null, "Now: "), x.current),
+    h("p", { class: "new" }, h("b", null, "Suggested: "), x.suggested),
+    x.why ? h("p", { class: "help" }, `For: ${x.why}`) : null,
+    (x.flags || []).map((f) => h("p", { class: "warn" }, f)),
+    copyButton(x.suggested)))];
+}
+function tipsSection(job) {
+  const t = job.tips;
+  if (job.kind !== "board") return null;
+  if (!t) return [h("h3", null, "Tailor your resume"),
+    h("p", { class: "help" }, job.score >= state.data.apply_min
+      ? "Tips are made in the next daily run." : "Tips are made only for jobs worth applying.")];
+  const chips = (list, cls) => h("div", { class: "row" }, list.map((k) => h("span", { class: `chip ${cls}` }, k)));
+  return [
+    h("h3", null, `Tailor your resume (${job.resume})`),
+    t.match !== null ? h("p", null, h("b", null, `Keyword match: ${t.match}%`),
+      ` (${t.have.length} of ${t.have.length + t.missing.length} key skills in the job are in your resume)`) : null,
+    t.have.length ? [h("h4", null, "Already in your resume"), chips(t.have, "s3")] : null,
+    t.add.length ? [h("h4", null, "Add to Skills, only if true"), chips(t.add, "s2")] : null,
+    t.move_up.length ? [h("h4", null, "List these first in Skills"), chips(t.move_up, "")] : null,
+    rewriteList("Experience: reword", t.experience),
+    rewriteList("Projects: reword", t.projects),
+    h("p", { class: "help" }, "Suggestions only reword what your resume already says. Lines marked in orange add something new: use them only if they are true."),
+  ];
+}
+
 /* ---------- job detail ---------- */
 function openJob(key) {
   const job = state.data.jobs.find((j) => j.key === key);
@@ -333,6 +369,7 @@ function openJob(key) {
     job.matched.length ? [h("h3", null, "You have"), h("p", null, job.matched.join(", "))] : null,
     job.missing.length ? [h("h3", null, "Gaps"), h("p", null, job.missing.join(", "))] : null,
     job.warnings.map((w) => h("p", { class: "warn" }, w)),
+    tipsSection(job),
     h("h3", null, "Notes"), note,
     (st.history || []).length ? [h("h3", null, "History"),
       h("ul", { class: "history" }, st.history.map((x) => h("li", null, `${x.date}: ${STAGE_LABEL[x.stage] || x.stage}`)))] : null,
