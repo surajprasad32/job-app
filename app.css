@@ -147,3 +147,10 @@ textarea { width: 100%; min-height: 76px; padding: 10px; border-radius: 12px; bo
   z-index: 30; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px;
   font-size: 14px; max-width: 90vw; box-shadow: 0 4px 16px rgba(0, 0, 0, .2);
 }
+
+/* resume tailoring */
+.sheet h4 { font-size: 14px; margin: 14px 0 6px; }
+.rewrite { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--bg); }
+.rewrite .now { color: var(--muted); font-size: 14px; }
+.rewrite .new { font-size: 15px; }
+.rewrite .copy { margin-top: 4px; }
