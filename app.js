@@ -16,7 +16,7 @@ const store = {
 const state = {
   tab: "today", data: null, status: {}, statusSha: null,
   all: { q: "", good: false, alerts: false, safe: false, resume: "", tracked: false },
-  trackerStage: "applied",
+  trackerStage: "applied", openCompanies: new Set(), todayCompany: "",
 };
 
 /* ---------- tiny DOM helper: never uses innerHTML ---------- */
@@ -156,7 +156,7 @@ async function load() {
     store.set(LS.jobs, JSON.stringify(jobs));
     if (store.get(LS.dirty)) await pushStatus();
     store.set(LS.status, JSON.stringify(state.status));
-    setSync(`Updated ${jobs.generated.replace("T", " ")}`);
+    setSync(`Updated ${when(jobs.generated)}`);
   } catch (e) {
     setSync(state.data ? "Offline: showing saved copy" : "");
     toast(e.message);
@@ -165,49 +165,125 @@ async function load() {
   render();
 }
 
+/* ---------- words for people ---------- */
+function when(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time
+    : `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+/* "India, Bengaluru; India, Pune; India" -> "Bengaluru, Pune" */
+function cities(places) {
+  const names = (places || "").split(";").map((p) => p.trim().replace(/^IN - /, "").split(",")
+    .map((x) => x.trim().split(" - ")[0]).filter((x) => x && !/^(india|ind)$/i.test(x))[0]).filter(Boolean);
+  const list = [...new Set(names)];
+  if (!list.length) return places ? "India" : "";
+  return list.length > 3 ? `${list.slice(0, 2).join(", ")} and ${list.length - 2} more` : list.join(", ");
+}
+const WORDS = { ml: "ML", ai: "AI", llm: "LLM", api: "API", cpp: "C++", fullstack: "Full-stack" };
+function resumeName(file) {
+  const text = (file || "").replace(/\.pdf$/i, "").split(/[_\s-]+/).map((w) => WORDS[w.toLowerCase()] || w).join(" ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+/* Some feeds give only a short code such as "hp". */
+const companyName = (name) => (name && name === name.toLowerCase() ? (name.length <= 3 ? name.toUpperCase() : name.charAt(0).toUpperCase() + name.slice(1)) : name || "");
+const wantsPhd = (job) => /\bPh\.?\s?D\b/i.test(job.title);
+const isGood = (job) => job.score !== null && job.score >= state.data.apply_min;
+const verdict = (job) => (job.score === null ? "Not scored" : job.score >= 8 ? "Strong match" : isGood(job) ? "Good match"
+  : job.score >= state.data.apply_min - 2 ? "Partial match" : "Weak match");
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+
 /* ---------- pieces ---------- */
 const stageOf = (job) => (state.status[job.key] || {}).stage || "";
 function scoreBox(job) {
-  if (job.score === null) return h("div", { class: "score alert", "aria-label": "Job alert, not scored" }, "alert");
-  const min = state.data.apply_min;
-  const cls = job.score >= min ? "good" : job.score >= min - 2 ? "ok" : "";
-  return h("div", { class: `score ${cls}`, "aria-label": `Score ${job.score} out of 10` }, job.score.toFixed(1));
+  if (job.score === null) return h("div", { class: "score alert" }, "Not scored");
+  return h("div", { class: `score ${isGood(job) ? "good" : ""}`, "aria-label": `Score ${job.score} out of 10` }, job.score.toFixed(1));
 }
-function stabilityChip(job) {
-  const dot = ["⚪", "🔴", "🟡", "🟢"][job.stability.level] || "⚪";
-  return h("span", { class: `chip s${job.stability.level}`, title: job.stability.label }, `${dot} ${job.stability.label}`);
+/* One small bar per skill the job asks for: filled = in your resume. */
+function skillStrip(job) {
+  const have = job.matched.length, all = have + job.missing.length;
+  if (!all) return null;
+  return h("span", null, h("span", { class: "strip", "aria-hidden": "true" },
+    Array.from({ length: Math.min(all, 16) }, (_, i) => h("i", { class: i < Math.round(have * Math.min(all, 16) / all) ? "on" : null }))),
+    `${have} of ${plural(all, "skill")}`);
+}
+function turn() {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "turn"); svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", "m9 5 7 7-7 7"); svg.append(path);
+  return svg;
 }
 function card(job) {
   const stage = stageOf(job);
-  return h("button", { class: "card", onclick: () => openJob(job.key) },
+  const risk = job.stability.level === 1;
+  return h("button", { class: "job", "data-key": job.key, onclick: () => openJob(job.key) },
     scoreBox(job),
-    h("div", { class: "body" },
+    h("div", null,
       h("div", { class: "t" }, job.title),
-      h("div", { class: "m" }, [job.company, job.places].filter(Boolean).join(" · ")),
-      h("div", { class: "row" },
-        job.found === today() && !stage ? h("span", { class: "chip new" }, "NEW") : null,
-        stage ? h("span", { class: "chip stage" }, STAGE_LABEL[stage]) : null,
-        job.open === false ? h("span", { class: "chip closed" }, "Closed") : null,
-        stabilityChip(job),
-        job.resume ? h("span", { class: "chip" }, `📄 ${job.resume}`) : null,
-        job.kind === "alert" ? h("span", { class: "chip" }, job.source) : null)));
+      h("div", { class: "m" }, [companyName(job.company), cities(job.places)].filter(Boolean).join(", ")),
+      h("div", { class: "facts" },
+        stage ? h("span", { class: "tag" }, STAGE_LABEL[stage]) : null,
+        job.open === false ? h("span", { class: "tag closed" }, "Closed") : null,
+        job.found === today() && !stage ? h("span", { class: "tag new" }, "New today") : null,
+        wantsPhd(job) ? h("span", { class: "tag warnish" }, "Asks for a PhD") : null,
+        skillStrip(job),
+        job.years ? h("span", null, `${job.years}+ years`) : null,
+        risk ? h("span", { class: "tag warnish" }, job.stability.label.replace(" (not checked yet)", "")) : null,
+        job.kind === "alert" ? h("span", null, `From ${job.source === "naukri" ? "Naukri" : "LinkedIn"}`) : null)));
 }
 const list = (jobs, emptyText) => (jobs.length ? jobs.map(card) : [h("p", { class: "empty" }, emptyText)]);
-const sectionTitle = (t) => h("h2", { class: "section-title" }, t);
+const sectionTitle = (t, note) => h("h2", { class: "section-title" }, t, note ? [" ", h("small", null, note)] : null);
 
 /* ---------- views ---------- */
 function viewToday() {
   const jobs = state.data.jobs.filter((j) => j.open && !stageOf(j));
-  const good = jobs.filter((j) => j.kind === "board" && j.score >= state.data.apply_min)
-    .sort((a, b) => (b.found > a.found) - (b.found < a.found) || b.score - a.score);
+  const all = jobs.filter((j) => j.kind === "board" && isGood(j)).sort((a, b) => b.score - a.score || (b.found > a.found) - (b.found < a.found));
+  const waiting = Object.values(state.data.unread || {}).reduce((a, b) => a + b, 0);
+  const good = all.filter((j) => !wantsPhd(j)), phd = all.filter(wantsPhd);
   const alerts = jobs.filter((j) => j.kind === "alert" && j.found >= daysAgo(2));
-  const safe = jobs.filter((j) => j.kind === "board" && j.stability.level === 3 && j.score >= state.data.apply_min - 2 && j.score < state.data.apply_min)
-    .sort((a, b) => b.score - a.score).slice(0, 5);
+  const fresh = good.filter((j) => j.found === today()).length;
+  const names = [...new Set(good.map((j) => j.company))]
+    .map((name) => [name, good.filter((j) => j.company === name).length]).sort((a, b) => b[1] - a[1]);
+  if (!names.some(([name]) => name === state.todayCompany)) state.todayCompany = "";
+  const chip = (name, label) => h("button", { class: "toggle", "aria-pressed": String(state.todayCompany === name),
+    onclick: () => { state.todayCompany = name; render(); } }, label);
+  const shown = good.filter((j) => !state.todayCompany || j.company === state.todayCompany);
   return [
-    sectionTitle(`Worth applying (${good.length})`), ...list(good, "Nothing above your score bar right now. Check All jobs."),
-    sectionTitle(`New from your alerts (${alerts.length})`), ...list(alerts, "No new alert jobs in the last 2 days."),
-    sectionTitle(`Safe companies, close match (${safe.length})`), ...list(safe, "None today."),
+    h("p", { class: "lede" }, good.length
+      ? `${plural(good.length, "job")} worth applying to${fresh ? `, ${fresh === good.length ? "all" : fresh} found today` : ""}. Best match first.`
+      : "Nothing scores high enough to apply to right now. The rest are under All jobs."),
+    waiting ? h("p", { class: "help" }, `${plural(waiting, "more new job is", "more new jobs are")} waiting to be read in the next run.`) : null,
+    names.length > 1 ? h("div", { class: "toggles" }, chip("", `All ${good.length}`), names.map(([name, n]) => chip(name, `${companyName(name)} ${n}`))) : null,
+    shown.map(card),
+    phd.length ? h("details", { class: "more" }, h("summary", null, turn(), `${plural(phd.length, "good match", "good matches")} that ask for a PhD`), phd.map(card)) : null,
+    sectionTitle("From your job alerts", alerts.length ? "last 2 days" : null), ...list(alerts, "No new LinkedIn or Naukri alerts in the last 2 days."),
   ];
+}
+
+/* One section per target company, then "Others" for everyone else. The list comes with jobs.json. */
+function viewCompanies() {
+  const targets = state.data.targets || [];
+  if (!targets.length) return [h("p", { class: "empty" }, "Company sections appear after the next run of the job agent.")];
+  const open = state.data.jobs.filter((j) => j.open && stageOf(j) !== "skipped");
+  const of = (t) => open.filter((j) => (j.target || "Others") === t.name).sort((a, b) => wantsPhd(a) - wantsPhd(b) || (b.score ?? -1) - (a.score ?? -1));
+  const hiring = targets.filter((t) => t.name !== "Others" && of(t).length).length;
+  let group = null;
+  return [h("p", { class: "lede" }, `${hiring} of your ${targets.length - 1} target companies have a job for you to look at.`), targets.map((t) => {
+    const jobs = of(t), good = jobs.filter((j) => isGood(j) && !wantsPhd(j)).length;
+    const waiting = (state.data.unread || {})[t.name] || 0;
+    const heading = t.group !== group ? sectionTitle(t.name === "Others" ? "Everyone else" : t.group) : null;
+    group = t.group;
+    const box = h("details", { class: `company ${jobs.length ? "" : "none"}`, open: state.openCompanies.has(t.name) },
+      h("summary", null, h("b", null, t.name === "Others" ? "Other companies" : t.name),
+        good ? h("mark", null, `${good} to apply`) : h("span", { class: "n" }, jobs.length ? plural(jobs.length, "job") : waiting ? `${waiting} not read yet` : "None now"), turn()),
+      waiting ? h("p", { class: "count" }, `${plural(waiting, "new job")} not read yet. The next run reads ${waiting === 1 ? "it" : "them"}.`) : null,
+      good && jobs.length > good ? h("p", { class: "count" }, `${plural(jobs.length, "open job")}, best match first.`) : null,
+      ...(waiting && !jobs.length ? [] : list(jobs, t.alerts_only ? "This company does not let apps read its job page, so its jobs come only from your LinkedIn and Naukri alerts."
+        : "No open job here fits your roles right now. It is checked on every run.")));
+    box.addEventListener("toggle", () => state.openCompanies[box.open ? "add" : "delete"](t.name));
+    return [heading, box];
+  })];
 }
 
 function viewAll() {
@@ -218,12 +294,12 @@ function viewAll() {
     onclick: () => { f[key] = !f[key]; render(); },
   }, label);
   const search = h("input", {
-    class: "search", type: "search", placeholder: "Search title, company, skill…", value: f.q, "aria-label": "Search jobs",
+    class: "search", type: "search", placeholder: "Search by title, company or skill", value: f.q, "aria-label": "Search jobs",
     oninput: (e) => { f.q = e.target.value; renderList(); },
   });
   const resumeSelect = resumes.length > 1 ? h("select", {
     class: "toggle", "aria-label": "Resume", onchange: (e) => { f.resume = e.target.value; render(); },
-  }, h("option", { value: "" }, "Any resume"), resumes.map((r) => h("option", { value: r, selected: f.resume === r }, r))) : null;
+  }, h("option", { value: "" }, "Any resume"), resumes.map((r) => h("option", { value: r, selected: f.resume === r }, resumeName(r)))) : null;
   const box = h("div");
   function renderList() {
     const q = f.q.trim().toLowerCase();
@@ -239,12 +315,12 @@ function viewAll() {
       if (q && ![j.title, j.company, j.places, ...(j.matched || [])].join(" ").toLowerCase().includes(q)) return false;
       return true;
     }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-    box.replaceChildren(h("p", { class: "count" }, `${jobs.length} jobs`), ...list(jobs, "No jobs match these filters."));
+    box.replaceChildren(h("p", { class: "count" }, plural(jobs.length, "job")), ...list(jobs, "No jobs match these filters."));
   }
   renderList();
   return [h("div", { class: "filters" }, search,
-    h("div", { class: "toggles" }, toggle("good", "Worth applying"), toggle("alerts", "Alerts only"),
-      toggle("safe", "🟢 Safe companies"), toggle("tracked", "Show tracked"), resumeSelect)), box];
+    h("div", { class: "toggles" }, toggle("good", "Worth applying"), toggle("alerts", "From alerts"),
+      toggle("safe", "No recent layoffs"), toggle("tracked", "Include tracked"), resumeSelect)), box];
 }
 
 function viewTracker() {
@@ -256,8 +332,8 @@ function viewTracker() {
   const shown = tracked.filter((j) => stageOf(j) === state.trackerStage)
     .sort((a, b) => (state.status[b.key].updated || "").localeCompare(state.status[a.key].updated || ""));
   return [boxes,
-    sectionTitle(`${STAGE_LABEL[state.trackerStage]} (${shown.length})`),
-    ...list(shown, state.trackerStage === "applied" ? "Open a job and tap Applied to track it here." : "Nothing here yet."),
+    sectionTitle(STAGE_LABEL[state.trackerStage]),
+    ...list(shown, state.trackerStage === "applied" ? "When you apply to a job, mark it as Applied and it shows up here." : "Nothing here yet."),
     counts.skipped ? h("button", { class: "toggle", onclick: () => { state.trackerStage = "skipped"; render(); } }, `Show skipped (${counts.skipped})`) : null];
 }
 
@@ -290,34 +366,37 @@ function copyButton(text) {
   return h("button", { class: "toggle copy", onclick: async (e) => {
     try { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; }
     catch { toast("Could not copy: select the text and copy it by hand."); }
-  } }, "Copy");
+  } }, "Copy new line");
 }
-function rewriteList(title, items) {
+/* The new line, with the words that are not in the old one marked. */
+function changed(before, after) {
+  const norm = (w) => w.toLowerCase().replace(/[^a-z0-9+#%]/g, "");
+  const old = new Set(before.split(/\s+/).map(norm));
+  return after.split(/(\s+)/).map((w) => (norm(w) && !old.has(norm(w)) ? h("mark", null, w) : w));
+}
+function fold(title, note, ...kids) {
+  return h("details", { class: "fold" }, h("summary", null, h("span", null, title, " ", h("small", null, note)), turn()), kids);
+}
+function rewriteFold(title, items) {
   if (!items || !items.length) return null;
-  return [h("h4", null, title), items.map((x) => h("div", { class: "rewrite" },
+  return fold(title, plural(items.length, "line"), items.map((x) => h("div", { class: "rewrite" },
     h("p", { class: "now" }, h("b", null, "Now: "), x.current),
-    h("p", { class: "new" }, h("b", null, "Suggested: "), x.suggested),
-    x.why ? h("p", { class: "help" }, `For: ${x.why}`) : null,
+    h("p", null, h("b", null, "Change to: "), changed(x.current, x.suggested)),
     (x.flags || []).map((f) => h("p", { class: "warn" }, f)),
-    copyButton(x.suggested)))];
+    copyButton(x.suggested))));
 }
 function tipsSection(job) {
   const t = job.tips;
   if (job.kind !== "board") return null;
-  if (!t) return [h("h3", null, "Tailor your resume"),
-    h("p", { class: "help" }, job.score >= state.data.apply_min
-      ? "Tips are made in the next daily run." : "Tips are made only for jobs worth applying.")];
-  const chips = (list, cls) => h("div", { class: "row" }, list.map((k) => h("span", { class: `chip ${cls}` }, k)));
+  if (!t) return isGood(job) ? [h("h3", null, "Fit your resume to this job"), h("p", { class: "help" }, "Tips for this job are made in the next run.")] : null;
+  const words = (list) => h("div", { class: "words" }, list.map((k) => h("span", null, k)));
   return [
-    h("h3", null, `Tailor your resume (${job.resume})`),
-    t.match !== null ? h("p", null, h("b", null, `Keyword match: ${t.match}%`),
-      ` (${t.have.length} of ${t.have.length + t.missing.length} key skills in the job are in your resume)`) : null,
-    t.have.length ? [h("h4", null, "Already in your resume"), chips(t.have, "s3")] : null,
-    t.add.length ? [h("h4", null, "Add to Skills, only if true"), chips(t.add, "s2")] : null,
-    t.move_up.length ? [h("h4", null, "List these first in Skills"), chips(t.move_up, "")] : null,
-    rewriteList("Experience: reword", t.experience),
-    rewriteList("Projects: reword", t.projects),
-    h("p", { class: "help" }, "Suggestions only reword what your resume already says. Lines marked in orange add something new: use them only if they are true."),
+    h("h3", null, "Fit your resume to this job"),
+    t.match !== null ? h("p", null, `Your resume has ${t.have.length} of the ${t.have.length + t.missing.length} key words in this job ad.`) : null,
+    t.add.length ? fold("Add to Skills, only if true", plural(t.add.length, "skill"), words(t.add)) : null,
+    t.move_up.length ? fold("Move to the front of Skills", plural(t.move_up.length, "skill"), words(t.move_up)) : null,
+    rewriteFold("Reword Experience", t.experience),
+    rewriteFold("Reword Projects", t.projects),
   ];
 }
 
@@ -327,16 +406,19 @@ function openJob(key) {
   if (!job) return;
   const st = state.status[key] || {};
   const url = safeUrl(job.url);
-  const askBox = h("div");
+  const askBox = h("div", { hidden: true, class: "ask" });
   const apply = h("a", {
     class: "btn primary", href: url || "#", target: "_blank", rel: "noopener noreferrer", "aria-disabled": url ? null : "true",
     onclick: () => {
       if (!url) return;
       if (!["applied", "interview", "offer"].includes(st.stage))
-        askBox.replaceChildren(h("div", { class: "ask" }, "Did you apply?",
-          h("button", { class: "btn", onclick: () => { setStage(key, "applied"); openJob(key); render(); toast("Marked as applied"); } }, "Yes, mark Applied")));
+        {
+        askBox.hidden = false;
+        askBox.replaceChildren("Did you apply?",
+          h("button", { class: "btn", onclick: () => { setStage(key, "applied"); openJob(key); render(); toast("Marked as Applied"); } }, "Yes, mark as Applied"));
+      }
     },
-  }, job.kind === "alert" ? "Open job" : "Apply");
+  }, job.kind === "alert" ? "Open job page" : "Apply");
   const resumeBtn = h("button", {
     class: "btn", disabled: !job.resume, onclick: async () => {
       try {
@@ -345,53 +427,69 @@ function openJob(key) {
         document.body.append(link); link.click(); link.remove();
       } catch (e) { toast(e.message); }
     },
-  }, job.resume ? "📄 Get resume" : "No resume");
-  const note = h("textarea", { placeholder: "Notes: referral, recruiter name, test date…", "aria-label": "Notes" });
+  }, job.resume ? "Download resume" : "No resume");
+  const note = h("textarea", { placeholder: "Referral, recruiter name, test date", "aria-label": "Notes" });
   note.value = st.note || "";
   note.addEventListener("change", () => setNote(key, note.value));
 
+  const skills = [...job.matched.map((x) => h("li", { class: "on" }, x)), ...job.missing.map((x) => h("li", null, x))];
+  const fact = (k, v) => (v ? h("div", null, h("dt", null, k), h("dd", null, v)) : null);
   $("sheet-body").replaceChildren(...nodes(
     h("h2", { id: "sheet-title" }, job.title),
-    h("p", { class: "m" }, [job.company, job.places].filter(Boolean).join(" · ")),
-    h("div", { class: "row" }, scoreBox(job), stabilityChip(job),
-      job.years ? h("span", { class: "chip" }, `${job.years}+ years`) : null,
-      job.salary ? h("span", { class: "chip" }, job.salary) : null,
-      job.open === false ? h("span", { class: "chip closed" }, "Closed") : null),
-    h("div", { class: "big-actions" }, apply, resumeBtn),
-    job.resume ? h("p", { class: "help" }, `Send: ${job.resume}`) : null,
-    askBox,
-    h("h3", null, "Status"),
+    h("p", { class: "m" }, [companyName(job.company), cities(job.places)].filter(Boolean).join(", ")),
+    h("div", { class: "verdict" }, scoreBox(job), h("div", null, h("b", null, verdict(job)), h("p", null, job.reason))),
+    job.open === false ? h("p", { class: "warn" }, "This job has closed.") : null,
+    wantsPhd(job) ? h("p", { class: "warn" }, "The title asks for a PhD. Check the job page before you spend time on it.") : null,
+    job.warnings.map((w) => h("p", { class: "warn" }, w)),
+    h("dl", { class: "table" },
+      fact("Send", job.resume ? `${resumeName(job.resume)} resume` : null),
+      job.kind === "board" ? fact("Experience", job.years ? `${job.years}+ years` : "Not stated") : null,
+      fact("Salary", job.salary),
+      job.stability.level ? fact("Company", job.stability.label) : null),
+    skills.length ? [h("h3", null, `You have ${job.matched.length} of the ${skills.length} skills it asks for`), h("ul", { class: "skills" }, skills)] : null,
+    tipsSection(job),
+    h("h3", null, "Where are you with this job?"),
     h("div", { class: "stage-pick" }, STAGES.map((s) => h("button", {
       class: "toggle", "aria-pressed": String(st.stage === s),
       onclick: () => { setStage(key, s); openJob(key); render(); },
     }, STAGE_LABEL[s]))),
-    h("h3", null, "Why this score"), h("p", null, job.reason),
-    job.matched.length ? [h("h3", null, "You have"), h("p", null, job.matched.join(", "))] : null,
-    job.missing.length ? [h("h3", null, "Gaps"), h("p", null, job.missing.join(", "))] : null,
-    job.warnings.map((w) => h("p", { class: "warn" }, w)),
-    tipsSection(job),
     h("h3", null, "Notes"), note,
     (st.history || []).length ? [h("h3", null, "History"),
       h("ul", { class: "history" }, st.history.map((x) => h("li", null, `${x.date}: ${STAGE_LABEL[x.stage] || x.stage}`)))] : null,
+    h("div", { class: "actions" }, askBox, apply, resumeBtn),
   ));
+  document.body.classList.add("has-job");
+  state.openKey = key; markOpen();
+  const fresh = $("sheet").hidden || $("sheet").dataset.key !== key;
+  $("sheet").dataset.key = key;
+  if (fresh) document.querySelector(".sheet-panel").scrollTop = 0;
   $("sheet").hidden = false;
   $("close-sheet").focus();
 }
-function closeSheet() { $("sheet").hidden = true; }
+function markOpen() {
+  document.querySelectorAll(".job").forEach((b) => b.setAttribute("aria-current", String(b.dataset.key === state.openKey)));
+}
+function closeSheet() {
+  const key = state.openKey;
+  $("sheet").hidden = true; state.openKey = null; document.body.classList.remove("has-job"); markOpen();
+  const row = key && [...document.querySelectorAll(".job")].find((b) => b.dataset.key === key);
+  if (row) row.focus({ preventScroll: true });
+}
 
 /* ---------- render ---------- */
-const TITLES = { today: "Today", all: "All jobs", tracker: "Tracker", settings: "Settings" };
+const TITLES = { today: "Today", companies: "Companies", all: "All jobs", tracker: "Tracker", settings: "Settings" };
 function render() {
   $("title").textContent = TITLES[state.tab];
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === state.tab ? "page" : "false"));
   let content;
   if (state.tab === "settings") content = viewSettings();
   else if (!state.data) content = [h("p", { class: "empty" }, "Loading…")];
-  else content = { today: viewToday, all: viewAll, tracker: viewTracker }[state.tab]();
+  else content = { today: viewToday, companies: viewCompanies, all: viewAll, tracker: viewTracker }[state.tab]();
   $("view").replaceChildren(...nodes(content));
+  markOpen();
 }
 
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.tab; render(); window.scrollTo(0, 0); }));
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.tab; closeSheet(); render(); window.scrollTo(0, 0); }));
 $("open-settings").addEventListener("click", () => { state.tab = "settings"; render(); });
 $("refresh").addEventListener("click", load);
 $("close-sheet").addEventListener("click", closeSheet);

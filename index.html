@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1b4fa0">
+<meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101a2e" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Jobs">
@@ -20,21 +21,22 @@
 <header class="top">
   <h1 id="title">Today</h1>
   <span id="sync" class="sync" aria-live="polite"></span>
-  <button id="refresh" class="icon-btn" aria-label="Refresh">&#x21bb;</button>
-  <button id="open-settings" class="icon-btn" aria-label="Settings">&#x2699;</button>
+  <button id="refresh" class="icon-btn" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 3v5h-5"/></svg></button>
+  <button id="open-settings" class="icon-btn" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
 </header>
 
 <main id="view" tabindex="-1"></main>
 
 <nav class="tabs" aria-label="Sections">
-  <button data-tab="today" aria-current="page"><span>&#x2605;</span>Today</button>
-  <button data-tab="all"><span>&#x2630;</span>All jobs</button>
-  <button data-tab="tracker"><span>&#x2713;</span>Tracker</button>
+  <button data-tab="today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Today</button>
+  <button data-tab="companies"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5l9-2v18M13 9h7v12M3 21h18M8 8v.01M8 12v.01M8 16v.01M16.5 13v.01M16.5 17v.01"/></svg>Companies</button>
+  <button data-tab="all"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>All jobs</button>
+  <button data-tab="tracker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 2 2 3.5-4M3 17l2 2 3.5-4M12 7h9M12 17h9"/></svg>Tracker</button>
 </nav>
 
 <div id="sheet" class="sheet" hidden>
   <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
-    <button id="close-sheet" class="icon-btn close" aria-label="Close">&#x2715;</button>
+    <button id="close-sheet" class="icon-btn close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div id="sheet-body"></div>
   </div>
 </div>
