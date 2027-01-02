@@ -16,7 +16,7 @@ const store = {
 const state = {
   tab: "today", data: null, status: {}, statusSha: null,
   all: { q: "", good: false, alerts: false, safe: false, resume: "", tracked: false },
-  trackerStage: "applied", openCompanies: new Set(), todayCompany: "",
+  trackerStage: "applied", openCompanies: new Set(), todayCompany: "", role: "",
 };
 
 /* ---------- tiny DOM helper: never uses innerHTML ---------- */
@@ -272,6 +272,7 @@ function viewCompanies() {
   return [h("p", { class: "lede" }, `${hiring} of your ${targets.length - 1} target companies have a job for you to look at.`), targets.map((t) => {
     const jobs = of(t), good = jobs.filter((j) => isGood(j) && !wantsPhd(j)).length;
     const waiting = (state.data.unread || {})[t.name] || 0;
+    const stop = (state.data.blocked || []).find((b) => b.name === t.name);
     const heading = t.group !== group ? sectionTitle(t.name === "Others" ? "Everyone else" : t.group) : null;
     group = t.group;
     const box = h("details", { class: `company ${jobs.length ? "" : "none"}`, open: state.openCompanies.has(t.name) },
@@ -279,11 +280,46 @@ function viewCompanies() {
         good ? h("mark", null, `${good} to apply`) : h("span", { class: "n" }, jobs.length ? plural(jobs.length, "job") : waiting ? `${waiting} not read yet` : "None now"), turn()),
       waiting ? h("p", { class: "count" }, `${plural(waiting, "new job")} not read yet. The next run reads ${waiting === 1 ? "it" : "them"}.`) : null,
       good && jobs.length > good ? h("p", { class: "count" }, `${plural(jobs.length, "open job")}, best match first.`) : null,
-      ...(waiting && !jobs.length ? [] : list(jobs, t.alerts_only ? "This company does not let apps read its job page, so its jobs come only from your LinkedIn and Naukri alerts."
+      stop ? h("p", { class: "count" }, `This site ${refused(stop)}, so new jobs may be missing. `,
+        safeUrl(stop.url) ? h("a", { href: stop.url, target: "_blank", rel: "noopener noreferrer" }, "Look there yourself") : null) : null,
+      ...((waiting || stop) && !jobs.length ? [] : list(jobs, t.alerts_only ? "This company does not let apps read its job page, so its jobs come only from your LinkedIn and Naukri alerts."
         : "No open job here fits your roles right now. It is checked on every run.")));
     box.addEventListener("toggle", () => state.openCompanies[box.open ? "add" : "delete"](t.name));
     return [heading, box];
   })];
+}
+
+/* Career sites that did not let the agent read them on its last run, with links to look there by hand. */
+const refused = (b) => (typeof b.code === "number" ? "did not allow automatic reading today" : "did not answer today");
+function viewBlocked() {
+  const blocked = state.data.blocked || [], alertsOnly = (state.data.targets || []).filter((t) => t.alerts_only).map((t) => t.name);
+  if (!blocked.length && !alertsOnly.length) return null;
+  const n = blocked.length + alertsOnly.length;
+  return h("details", { class: "more" }, h("summary", null, turn(), `${plural(n, "career site")} could not be checked`),
+    h("p", { class: "help" }, "These sites did not let the agent read them on its last run, so a job there may be missing from this list. Open a site to look yourself."),
+    h("ul", { class: "history" }, blocked.map((b) => h("li", null, safeUrl(b.url) ? h("a", { href: b.url, target: "_blank", rel: "noopener noreferrer" }, b.name) : b.name, typeof b.code === "number" ? null : " (did not answer)")),
+      alertsOnly.map((name) => h("li", null, `${name} never allows it. Its jobs come only from your LinkedIn and Naukri alerts.`))));
+}
+
+/* The roles followed at every company (roles.py), one at a time. Jobs that need a PhD are already left out. */
+function viewRoles() {
+  const roles = state.data.roles || [];
+  if (!roles.length) return [h("p", { class: "empty" }, "Roles appear after the next run of the job agent.")];
+  const open = state.data.jobs.filter((j) => j.open && stageOf(j) !== "skipped");
+  const of = (name) => open.filter((j) => j.role === name).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.found > a.found) - (b.found < a.found));
+  if (!roles.some((r) => r.name === state.role)) state.role = roles[0].name;
+  const jobs = of(state.role), good = jobs.filter(isGood), rest = jobs.filter((j) => !isGood(j));
+  const companies = new Set(jobs.map((j) => j.company)).size;
+  return [
+    h("div", { class: "toggles wrap" }, roles.map((r) => h("button", { class: "toggle", "aria-pressed": String(r.name === state.role),
+      onclick: () => { state.role = r.name; render(); } }, `${r.name} ${of(r.name).length}`))),
+    h("p", { class: "lede" }, jobs.length
+      ? `${plural(jobs.length, "open job")} at ${plural(companies, "company", "companies")}, ${good.length || "none"} worth applying to. Best match first.`
+      : "No open job for this role right now. Every company feed is checked on each run."),
+    good.map(card),
+    rest.length ? [good.length ? sectionTitle("Weaker matches") : null, rest.map(card)] : null,
+    viewBlocked(),
+  ];
 }
 
 function viewAll() {
@@ -477,14 +513,14 @@ function closeSheet() {
 }
 
 /* ---------- render ---------- */
-const TITLES = { today: "Today", companies: "Companies", all: "All jobs", tracker: "Tracker", settings: "Settings" };
+const TITLES = { today: "Today", companies: "Companies", roles: "Roles", all: "All jobs", tracker: "Tracker", settings: "Settings" };
 function render() {
   $("title").textContent = TITLES[state.tab];
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === state.tab ? "page" : "false"));
   let content;
   if (state.tab === "settings") content = viewSettings();
   else if (!state.data) content = [h("p", { class: "empty" }, "Loading…")];
-  else content = { today: viewToday, companies: viewCompanies, all: viewAll, tracker: viewTracker }[state.tab]();
+  else content = { today: viewToday, companies: viewCompanies, roles: viewRoles, all: viewAll, tracker: viewTracker }[state.tab]();
   $("view").replaceChildren(...nodes(content));
   markOpen();
 }
@@ -497,7 +533,7 @@ $("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) close
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
-/* Links straight to a screen or a job: #all, #tracker, #settings, #job=<key> (used by the email). */
+/* Links straight to a screen or a job: #roles, #all, #tracker, #settings, #job=<key> (used by the email). */
 function route() {
   const hash = decodeURIComponent(location.hash.slice(1));
   if (TITLES[hash]) state.tab = hash;

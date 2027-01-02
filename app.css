@@ -109,6 +109,7 @@ details[open] > summary .turn { transform: rotate(90deg); }
 .search { width: 100%; padding: 12px 14px; border-radius: 6px; border: 1px solid var(--muted); background: var(--card); }
 .toggles { display: flex; gap: 8px; overflow-x: auto; padding: 3px 3px 8px; margin: 0 -3px; scrollbar-width: none; }
 .toggles::-webkit-scrollbar { display: none; }
+.toggles.wrap { flex-wrap: wrap; }
 .toggle { flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 8px 12px; font-size: 14.5px; }
 .toggle[aria-pressed="true"] { background: var(--button); color: var(--on-button); border-color: var(--button); }
 .count { color: var(--muted); font-size: 14.5px; margin: 2px 0 8px; }
